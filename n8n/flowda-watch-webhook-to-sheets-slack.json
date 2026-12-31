@@ -1,5 +1,5 @@
 {
-  "name": "Flowda - Signed Watch Webhook to Sheets and Slack",
+  "name": "Flowda - Price Watch Webhook to Sheets and Slack",
   "nodes": [
     {
       "parameters": {
@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst incoming = $input.first().json || {};\nconst headers = incoming.headers || {};\nconst header = (name) => headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()];\nconst rawBody = incoming.rawBody ?? incoming.body;\nconst signature = header('x-watch-signature');\nconst eventName = header('x-flowda-event');\nconst eventId = header('x-flowda-event-id');\nconst secret = $env.FLOWDA_WATCH_WEBHOOK_SECRET;\nif (!secret) throw new Error('FLOWDA_WATCH_WEBHOOK_SECRET is not configured');\nif (typeof rawBody !== 'string') throw new Error('Raw Body is missing. Keep Raw Body enabled on the Webhook node.');\nif (!signature || !eventName || !eventId) throw new Error('Required Flowda webhook headers are missing');\nconst parts = Object.fromEntries(signature.split(',').map((part) => {\n  const index = part.indexOf('=');\n  return [part.slice(0, index).trim(), part.slice(index + 1).trim()];\n}));\nconst timestamp = Number(parts.t);\nconst digest = parts.v1 || '';\nif (!Number.isInteger(timestamp) || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Malformed X-Watch-Signature');\nif (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > Number($env.FLOWDA_WEBHOOK_TOLERANCE_SECONDS || 300)) throw new Error('Stale Flowda webhook signature');\nconst expected = crypto.createHmac('sha256', secret).update(String(timestamp) + '.').update(rawBody).digest('hex');\nconst left = Buffer.from(expected, 'hex');\nconst right = Buffer.from(digest, 'hex');\nif (left.length !== right.length || !crypto.timingSafeEqual(left, right)) throw new Error('Invalid Flowda webhook signature');\nconst payload = JSON.parse(rawBody);\nif (eventName !== 'watch.change_detected' || payload.event !== eventName) throw new Error('Unexpected Flowda event');\nconst state = $getWorkflowStaticData('global');\nstate.processedEventIds = state.processedEventIds || {};\nconst duplicate = Boolean(state.processedEventIds[eventId]);\nif (!duplicate) {\n  state.processedEventIds[eventId] = new Date().toISOString();\n  const ids = Object.keys(state.processedEventIds);\n  if (ids.length > 5000) delete state.processedEventIds[ids[0]];\n}\nreturn [{ json: {\n  accepted: true,\n  duplicate,\n  eventId,\n  eventName,\n  payload\n} }];"
+        "jsCode": "const crypto = require('crypto');\nconst incoming = $input.first().json || {};\nconst headers = incoming.headers || {};\nconst header = (name) => headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()];\nconst rawBody = incoming.rawBody ?? incoming.body;\nconst signature = header('x-watch-signature');\nconst eventName = header('x-flowda-event');\nconst eventId = header('x-flowda-event-id');\nconst secret = $env.FLOWDA_WATCH_WEBHOOK_SECRET;\nif (!secret) throw new Error('FLOWDA_WATCH_WEBHOOK_SECRET is not configured');\nif (typeof rawBody !== 'string') throw new Error('Raw Body is missing. Keep Raw Body enabled on the Webhook node.');\nif (!signature || !eventName || !eventId) throw new Error('Required Flowda webhook headers are missing');\nconst parts = Object.fromEntries(signature.split(',').map((part) => {\n  const index = part.indexOf('=');\n  return [part.slice(0, index).trim(), part.slice(index + 1).trim()];\n}));\nconst timestamp = Number(parts.t);\nconst digest = parts.v1 || '';\nif (!Number.isInteger(timestamp) || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Malformed X-Watch-Signature');\nif (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > Number($env.FLOWDA_WEBHOOK_TOLERANCE_SECONDS || 300)) throw new Error('Stale Flowda webhook signature');\nconst expected = crypto.createHmac('sha256', secret).update(String(timestamp) + '.').update(rawBody).digest('hex');\nconst left = Buffer.from(expected, 'hex');\nconst right = Buffer.from(digest, 'hex');\nif (left.length !== right.length || !crypto.timingSafeEqual(left, right)) throw new Error('Invalid Flowda webhook signature');\nconst payload = JSON.parse(rawBody);\nif (eventName !== 'watch.change_detected' || payload.event !== eventName) throw new Error('Unexpected Flowda event');\nconst state = $getWorkflowStaticData('global');\nstate.processedEventIds = state.processedEventIds || {};\nconst duplicate = Boolean(state.processedEventIds[eventId]);\nif (!duplicate) {\n  state.processedEventIds[eventId] = new Date().toISOString();\n  const ids = Object.keys(state.processedEventIds);\n  if (ids.length > 5000) delete state.processedEventIds[ids[0]];\n}\nreturn [{ json: { accepted: true, duplicate, eventId, eventName, payload } }];"
       },
       "id": "2",
       "name": "Verify Signature and Deduplicate",
@@ -71,14 +71,14 @@
     },
     {
       "parameters": {
-        "jsCode": "const event = $json;\nconst payload = event.payload || {};\nconst job = payload.data?.job || {};\nconst check = payload.data?.check || {};\nreturn [{ json: {\n  event_id: event.eventId,\n  event_name: event.eventName,\n  job_id: job.job_id || job.id || '',\n  check_id: check.check_id || check.id || '',\n  product_url: job.url || '',\n  changed: check.changed === true,\n  detected_at: payload.delivered_at || new Date().toISOString(),\n  diff: payload.data?.diff ? JSON.stringify(payload.data.diff) : '',\n  raw_payload: JSON.stringify(payload)\n} }];"
+        "jsCode": "function normalizeText(value) {\n  if (value === undefined || value === null) return '';\n  if (typeof value === 'string') return value.replace(/\\s+/g, ' ').trim();\n  if (Array.isArray(value)) return value.map(normalizeText).filter(Boolean).join(' ');\n  if (typeof value === 'object') return Object.values(value).map(normalizeText).filter(Boolean).join(' ');\n  return String(value).trim();\n}\nfunction firstValue(object, keys) {\n  for (const key of keys) {\n    if (object?.[key] !== undefined && object?.[key] !== null && object?.[key] !== '') return object[key];\n  }\n  return undefined;\n}\nfunction parseNumber(value) {\n  let number = String(value).replace(/[\\s\\u00a0]/g, '');\n  if (number.includes(',') && number.includes('.')) {\n    const lastComma = number.lastIndexOf(',');\n    const lastDot = number.lastIndexOf('.');\n    number = lastComma > lastDot ? number.replace(/\\./g, '').replace(',', '.') : number.replace(/,/g, '');\n  } else if (number.includes(',')) {\n    const decimals = number.split(',').at(-1);\n    number = decimals.length <= 2 ? number.replace(',', '.') : number.replace(/,/g, '');\n  }\n  const amount = Number(number);\n  return Number.isFinite(amount) ? amount : null;\n}\nfunction extractPrice(value) {\n  const text = normalizeText(value);\n  if (!text) return null;\n  const match = text.match(/(?:US\\s*\\$|USD|EUR|€|GBP|£|CNY|RMB|JPY|¥|元)\\s*\\d[\\d\\s,.]*|\\d[\\d\\s,.]*\\s*(?:USD|EUR|€|GBP|£|CNY|RMB|JPY|¥|元)/i);\n  const numberText = match?.[0]?.match(/\\d[\\d\\s,.]*/)?.[0] || text.match(/\\d[\\d\\s,.]*/)?.[0];\n  if (!numberText) return null;\n  const amount = parseNumber(numberText);\n  if (amount === null) return null;\n  const currency = /US\\s*\\$|USD|\\$/i.test(match?.[0] || text) ? 'USD'\n    : /EUR|€/i.test(match?.[0] || text) ? 'EUR'\n      : /GBP|£/i.test(match?.[0] || text) ? 'GBP'\n        : /CNY|RMB|¥|元/i.test(match?.[0] || text) ? 'CNY'\n          : /JPY/i.test(match?.[0] || text) ? 'JPY' : null;\n  return { amount, currency, text };\n}\nfunction diffTexts(diff) {\n  if (!diff) return { before: undefined, after: undefined };\n  if (typeof diff === 'object' && !Array.isArray(diff)) {\n    return {\n      before: firstValue(diff, ['before', 'old', 'previous', 'from', 'old_value', 'previous_value']),\n      after: firstValue(diff, ['after', 'new', 'current', 'to', 'new_value', 'current_value']),\n    };\n  }\n  const lines = String(diff).split(/\\r?\\n|\\\\n/);\n  return {\n    before: lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).map((line) => line.slice(1).trim()).join(' ') || undefined,\n    after: lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).map((line) => line.slice(1).trim()).join(' ') || undefined,\n  };\n}\nfunction comparePrices(beforeText, afterText, minDropPercent, minDropAmount) {\n  const before = extractPrice(beforeText);\n  const after = extractPrice(afterText);\n  if (!before || !after || before.amount <= 0) {\n    return { available: false, alert: false, direction: 'unknown', reason: 'price_values_not_found', before_price: before?.amount ?? null, after_price: after?.amount ?? null, currency: after?.currency ?? before?.currency ?? null, change_amount: null, change_percent: null, drop_amount: null, drop_percent: null };\n  }\n  const changeAmount = Number((after.amount - before.amount).toFixed(2));\n  const changePercent = Number(((changeAmount / before.amount) * 100).toFixed(2));\n  const direction = changeAmount < 0 ? 'down' : changeAmount > 0 ? 'up' : 'unchanged';\n  const dropAmount = Math.abs(Math.min(changeAmount, 0));\n  const dropPercent = Math.abs(Math.min(changePercent, 0));\n  const alert = direction === 'down' && dropPercent >= minDropPercent && dropAmount >= minDropAmount;\n  return { available: true, alert, direction, reason: alert ? 'drop_threshold_met' : 'drop_threshold_not_met', before_price: before.amount, after_price: after.amount, currency: after.currency || before.currency, change_amount: changeAmount, change_percent: changePercent, drop_amount: dropAmount, drop_percent: dropPercent };\n}\nconst event = $json;\nconst payload = event.payload || {};\nconst data = payload.data || {};\nconst job = data.job || {};\nconst check = data.check || {};\nconst diff = diffTexts(data.diff ?? check.diff);\nconst before = diff.before ?? firstValue(check, ['previous', 'before', 'old', 'previous_value', 'old_value', 'previous_text', 'old_text']) ?? firstValue(data, ['previous', 'before', 'old', 'previous_value', 'old_value']);\nconst after = diff.after ?? firstValue(check, ['current', 'after', 'new', 'current_value', 'new_value', 'current_text', 'new_text']) ?? firstValue(data, ['current', 'after', 'new', 'current_value', 'new_value']);\nconst minDropPercent = Math.max(0, Number($env.FLOWDA_MIN_DROP_PERCENT || 5));\nconst minDropAmount = Math.max(0, Number($env.FLOWDA_MIN_DROP_AMOUNT || 0));\nconst notifyUnparsed = String($env.FLOWDA_NOTIFY_UNPARSED_CHANGES || 'false').toLowerCase() === 'true';\nconst price = comparePrices(before, after, minDropPercent, minDropAmount);\nconst changed = check.changed === true;\nconst priceAlert = changed && price.alert;\nconst alertReason = !changed ? 'page_not_marked_changed' : price.reason;\nreturn [{ json: {\n  event_id: event.eventId,\n  event_name: event.eventName,\n  job_id: job.job_id || job.id || '',\n  check_id: check.check_id || check.id || '',\n  product_url: job.url || '',\n  changed,\n  detected_at: payload.delivered_at || new Date().toISOString(),\n  price_available: price.available,\n  before_price: price.before_price,\n  after_price: price.after_price,\n  currency: price.currency,\n  change_amount: price.change_amount,\n  change_percent: price.change_percent,\n  drop_amount: price.drop_amount,\n  drop_percent: price.drop_percent,\n  price_direction: price.direction,\n  price_alert: priceAlert,\n  alert_reason: alertReason,\n  min_drop_percent: minDropPercent,\n  min_drop_amount: minDropAmount,\n  notify_slack: priceAlert || (!price.available && changed && notifyUnparsed),\n  diff: data.diff ? JSON.stringify(data.diff) : '',\n  raw_payload: JSON.stringify(payload)\n} }];"
       },
       "id": "5",
-      "name": "Normalize Watch Event",
+      "name": "Normalize and Analyze Price",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        960,
+        980,
         360
       ]
     },
@@ -102,11 +102,11 @@
         "options": {}
       },
       "id": "6",
-      "name": "Append to Google Sheets",
+      "name": "Append All Events to Google Sheets",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1210,
+        1240,
         280
       ],
       "credentials": {
@@ -118,18 +118,39 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.notify_slack === true}}",
+              "operation": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7",
+      "name": "Should Notify Slack?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        440
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "={{$env.SLACK_WEBHOOK_URL}}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: '[Flowda Watch] ' + ($json.product_url || 'product') + ' changed. event_id=' + $json.event_id + ' check_id=' + $json.check_id }) }}"
+        "jsonBody": "={{ JSON.stringify({ text: $json.price_alert ? '[Flowda Price Watch] 降价 ' + ($json.before_price + ' ' + ($json.currency || '')) + ' -> ' + ($json.after_price + ' ' + ($json.currency || '')) + ' (' + $json.drop_percent + '% / ' + $json.drop_amount + '). ' + ($json.product_url || 'product') : '[Flowda Price Watch] 页面变化但未解析出价格：' + ($json.product_url || 'product') + '. event_id=' + $json.event_id }) }}"
       },
-      "id": "7",
+      "id": "8",
       "name": "Notify Slack",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1210,
+        1490,
         440
       ],
       "onError": "continueRegularOutput"
@@ -167,7 +188,7 @@
       "main": [
         [
           {
-            "node": "Normalize Watch Event",
+            "node": "Normalize and Analyze Price",
             "type": "main",
             "index": 0
           }
@@ -175,24 +196,36 @@
         []
       ]
     },
-    "Normalize Watch Event": {
+    "Normalize and Analyze Price": {
       "main": [
         [
           {
-            "node": "Append to Google Sheets",
+            "node": "Append All Events to Google Sheets",
             "type": "main",
             "index": 0
           },
           {
-            "node": "Notify Slack",
+            "node": "Should Notify Slack?",
             "type": "main",
             "index": 0
           }
         ]
       ]
+    },
+    "Should Notify Slack?": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
     }
   },
   "active": false,
   "settings": {},
-  "versionId": "flowda-watch-webhook-to-sheets-slack-v1"
+  "versionId": "flowda-price-watch-webhook-to-sheets-slack-v2"
 }
