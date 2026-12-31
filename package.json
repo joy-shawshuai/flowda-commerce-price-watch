@@ -1,0 +1,15 @@
+{
+  "name": "flowda-commerce-price-watch-kit",
+  "version": "1.0.0",
+  "description": "Search ecommerce products, create Flowda Watch jobs, and process signed change webhooks.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/flowda-client.mjs && node --check src/watch-webhook.mjs && node --check src/cli.mjs && node --check examples/search-and-create-watch.mjs && node --check examples/verify-webhook.mjs"
+  }
+}
