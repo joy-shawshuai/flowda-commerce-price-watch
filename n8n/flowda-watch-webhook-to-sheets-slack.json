@@ -1,0 +1,198 @@
+{
+  "name": "Flowda - Signed Watch Webhook to Sheets and Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowda-watch",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "1",
+      "name": "Flowda Watch Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "flowda-watch"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst incoming = $input.first().json || {};\nconst headers = incoming.headers || {};\nconst header = (name) => headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()];\nconst rawBody = incoming.rawBody ?? incoming.body;\nconst signature = header('x-watch-signature');\nconst eventName = header('x-flowda-event');\nconst eventId = header('x-flowda-event-id');\nconst secret = $env.FLOWDA_WATCH_WEBHOOK_SECRET;\nif (!secret) throw new Error('FLOWDA_WATCH_WEBHOOK_SECRET is not configured');\nif (typeof rawBody !== 'string') throw new Error('Raw Body is missing. Keep Raw Body enabled on the Webhook node.');\nif (!signature || !eventName || !eventId) throw new Error('Required Flowda webhook headers are missing');\nconst parts = Object.fromEntries(signature.split(',').map((part) => {\n  const index = part.indexOf('=');\n  return [part.slice(0, index).trim(), part.slice(index + 1).trim()];\n}));\nconst timestamp = Number(parts.t);\nconst digest = parts.v1 || '';\nif (!Number.isInteger(timestamp) || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Malformed X-Watch-Signature');\nif (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > Number($env.FLOWDA_WEBHOOK_TOLERANCE_SECONDS || 300)) throw new Error('Stale Flowda webhook signature');\nconst expected = crypto.createHmac('sha256', secret).update(String(timestamp) + '.').update(rawBody).digest('hex');\nconst left = Buffer.from(expected, 'hex');\nconst right = Buffer.from(digest, 'hex');\nif (left.length !== right.length || !crypto.timingSafeEqual(left, right)) throw new Error('Invalid Flowda webhook signature');\nconst payload = JSON.parse(rawBody);\nif (eventName !== 'watch.change_detected' || payload.event !== eventName) throw new Error('Unexpected Flowda event');\nconst state = $getWorkflowStaticData('global');\nstate.processedEventIds = state.processedEventIds || {};\nconst duplicate = Boolean(state.processedEventIds[eventId]);\nif (!duplicate) {\n  state.processedEventIds[eventId] = new Date().toISOString();\n  const ids = Object.keys(state.processedEventIds);\n  if (ids.length > 5000) delete state.processedEventIds[ids[0]];\n}\nreturn [{ json: {\n  accepted: true,\n  duplicate,\n  eventId,\n  eventName,\n  payload\n} }];"
+      },
+      "id": "2",
+      "name": "Verify Signature and Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, accepted: $json.accepted, duplicate: $json.duplicate }) }}",
+        "options": {}
+      },
+      "id": "3",
+      "name": "Acknowledge Flowda",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.accepted && !$json.duplicate}}",
+              "operation": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4",
+      "name": "New Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $json;\nconst payload = event.payload || {};\nconst job = payload.data?.job || {};\nconst check = payload.data?.check || {};\nreturn [{ json: {\n  event_id: event.eventId,\n  event_name: event.eventName,\n  job_id: job.job_id || job.id || '',\n  check_id: check.check_id || check.id || '',\n  product_url: job.url || '',\n  changed: check.changed === true,\n  detected_at: payload.delivered_at || new Date().toISOString(),\n  diff: payload.data?.diff ? JSON.stringify(payload.data.diff) : '',\n  raw_payload: JSON.stringify(payload)\n} }];"
+      },
+      "id": "5",
+      "name": "Normalize Watch Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "watch_events",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "6",
+      "name": "Append to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1210,
+        280
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SHEETS_CREDENTIAL_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '[Flowda Watch] ' + ($json.product_url || 'product') + ' changed. event_id=' + $json.event_id + ' check_id=' + $json.check_id }) }}"
+      },
+      "id": "7",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1210,
+        440
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Flowda Watch Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Signature and Deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Signature and Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Flowda",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "New Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Event?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Watch Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Normalize Watch Event": {
+      "main": [
+        [
+          {
+            "node": "Append to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "flowda-watch-webhook-to-sheets-slack-v1"
+}
