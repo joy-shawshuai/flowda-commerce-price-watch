@@ -43,6 +43,20 @@ function queryString(params = {}) {
   return encoded ? `?${encoded}` : "";
 }
 
+export function retryAfterMs(value, {
+  nowMs = Date.now(),
+  maxMs = 60_000,
+} = {}) {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  const text = String(value).trim();
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    return Math.min(maxMs, Math.max(0, Math.ceil(Number(text) * 1000)));
+  }
+  const dateMs = Date.parse(text);
+  if (!Number.isFinite(dateMs)) return null;
+  return Math.min(maxMs, Math.max(0, dateMs - Number(nowMs)));
+}
+
 export class FlowdaClient {
   constructor({ apiKey, baseUrl, retries = 3, timeoutMs = 60000, dotenvPath } = {}) {
     const dotenv = readDotEnv(dotenvPath ?? new URL("../.env", import.meta.url));
@@ -63,6 +77,7 @@ export class FlowdaClient {
     for (let attempt = 0; attempt < this.retries; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      let retryDelayMs = 250 * (2 ** attempt);
       try {
         const response = await fetch(`${this.baseUrl}${path}`, {
           method,
@@ -94,6 +109,8 @@ export class FlowdaClient {
             || attempt === this.retries - 1) {
             throw error;
           }
+          const retryAfter = retryAfterMs(response.headers.get("retry-after"));
+          if (retryAfter !== null) retryDelayMs = retryAfter;
           lastError = error;
         } else {
           return this.validateEnvelope(payload, response.status);
@@ -110,7 +127,7 @@ export class FlowdaClient {
       } finally {
         clearTimeout(timer);
       }
-      await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
     throw lastError || new FlowdaError("Flowda request failed");
   }
