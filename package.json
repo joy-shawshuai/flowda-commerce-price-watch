@@ -10,6 +10,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/flowda-client.mjs && node --check src/watch-webhook.mjs && node --check src/cli.mjs && node --check examples/search-and-create-watch.mjs && node --check examples/verify-webhook.mjs"
+    "check": "node --check src/flowda-client.mjs && node --check src/watch-webhook.mjs && node --check src/price-monitor.mjs && node --check src/cli.mjs && node --check examples/search-and-create-watch.mjs && node --check examples/verify-webhook.mjs && node -e \"for (const f of ['n8n/flowda-search-create-watch.json','n8n/flowda-watch-webhook-to-sheets-slack.json']) JSON.parse(require('fs').readFileSync(f)); console.log('n8n JSON OK')\""
   }
 }
