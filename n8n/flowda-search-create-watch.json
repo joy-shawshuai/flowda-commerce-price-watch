@@ -1,0 +1,227 @@
+{
+  "name": "Flowda - Search and Create Watch",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "query",
+              "name": "query",
+              "value": "wireless headphones",
+              "type": "string"
+            },
+            {
+              "id": "platform",
+              "name": "platform",
+              "value": "amazon",
+              "type": "string"
+            },
+            {
+              "id": "productUrl",
+              "name": "productUrl",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "selector",
+              "name": "selector",
+              "value": "span.a-price",
+              "type": "string"
+            },
+            {
+              "id": "watchWebhookUrl",
+              "name": "watchWebhookUrl",
+              "value": "https://YOUR_PUBLIC_DOMAIN/webhook/flowda-watch",
+              "type": "string"
+            },
+            {
+              "id": "intervalSeconds",
+              "name": "intervalSeconds",
+              "value": 3600,
+              "type": "number"
+            },
+            {
+              "id": "country",
+              "name": "country",
+              "value": "US",
+              "type": "string"
+            },
+            {
+              "id": "timezone",
+              "name": "timezone",
+              "value": "UTC",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2",
+      "name": "Inputs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openapi.flowda.ai/v1/template",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.FLOWDA_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ template: $json.platform === 'walmart' ? 'walmart_search' : 'amazon_search', params: { query: $json.query, pages: 1 } }) }}"
+      },
+      "id": "3",
+      "name": "Flowda Product Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Inputs').first().json;\nconst response = $input.first().json || {};\nif (response.code !== 0 || response.data?.success !== true) {\n  throw new Error('Flowda search failed: ' + JSON.stringify(response).slice(0, 800));\n}\nconst results = Array.isArray(response.data.outputs) ? response.data.outputs : [];\nconst explicitUrl = String(input.productUrl || '').trim();\nconst selected = explicitUrl\n  ? { url: explicitUrl, title: 'Explicit product URL' }\n  : results.find((item) => item.url || item.product_url || item.link);\nconst productUrl = explicitUrl || selected?.url || selected?.product_url || selected?.link;\nif (!productUrl) {\n  throw new Error('No product URL returned. Set productUrl in Inputs.');\n}\nconst watchPayload = {\n  url: productUrl,\n  schedule: { interval_seconds: Number(input.intervalSeconds || 3600) },\n  timezone: input.timezone || 'UTC',\n  country: input.country || 'US',\n  selector: input.selector,\n  selector_type: 'css',\n  diff_modes: ['text'],\n  retention_days: 30,\n  webhook_url: input.watchWebhookUrl\n};\nreturn [{ json: {\n  query: input.query,\n  platform: input.platform,\n  result_count: results.length,\n  selected_title: selected?.title || '',\n  productUrl,\n  watchPayload\n} }];"
+      },
+      "id": "4",
+      "name": "Select URL and Build Watch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openapi.flowda.ai/v1/watch/jobs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.FLOWDA_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.watchPayload) }}"
+      },
+      "id": "5",
+      "name": "Create Flowda Watch Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json || {};\nif (response.code !== 0 || response.data?.success !== true) {\n  throw new Error('Flowda Watch creation failed: ' + JSON.stringify(response).slice(0, 800));\n}\nconst data = response.data?.data || {};\nreturn [{ json: {\n  ok: true,\n  job: data.job || data,\n  webhook_secret: data.webhook_secret || null,\n  warning: data.webhook_secret ? 'Save webhook_secret now. Flowda only returns it on first registration of a webhook URL.' : null\n} }];"
+      },
+      "id": "6",
+      "name": "Return Watch Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inputs": {
+      "main": [
+        [
+          {
+            "node": "Flowda Product Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flowda Product Search": {
+      "main": [
+        [
+          {
+            "node": "Select URL and Build Watch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select URL and Build Watch": {
+      "main": [
+        [
+          {
+            "node": "Create Flowda Watch Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Flowda Watch Job": {
+      "main": [
+        [
+          {
+            "node": "Return Watch Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "flowda-search-create-watch-v1"
+}
